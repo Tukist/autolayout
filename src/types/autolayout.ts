@@ -116,12 +116,24 @@ export interface CustomTextOverride {
   widthOverride?: number;
 }
 
+/** User-authored copy used when textLibrary === 'custom' */
+export interface CustomCopyContent {
+  eyebrow: string;
+  /** Main headline; line breaks are preserved */
+  headline: string;
+  support: string;
+  /** Micro-copy / poetry, one line per row */
+  poetry: string;
+}
+
 export interface ArtworkItem {
   id: string;
   name: string;
   category: string;
   dataUrl: string;
   palette: string[];
+  /** 'custom' items live in the user's local image pool */
+  source?: 'builtin' | 'custom';
 }
 
 /** 6x6 Photo Saliency & Luminance Grid for Smart Photo-Aware Layout */
@@ -187,6 +199,7 @@ export interface AutoLayoutState {
   fontsInvolved: number;
   textLibrary: TextLibraryKey;
   customCopyLines: string;
+  customCopy?: CustomCopyContent;
   activeFontRole: FontRole;
   fontEditLang: PresetLang;
   fontRoles: Record<FontRole, FontRoleSettings>;
@@ -199,6 +212,8 @@ export interface AutoLayoutState {
   activeArtworkId: string;
   customImageUrl: string | null;
   extractedColors: string[];
+  /** Draw pool for AutoLAYOUT: all images or only the user's own library */
+  imagePoolMode: 'all' | 'custom';
 
   textOverrides: Record<string, CustomTextOverride>;
 }

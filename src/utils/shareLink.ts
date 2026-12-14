@@ -1,4 +1,4 @@
-import { AutoLayoutState } from '../types/autolayout';
+import { AutoLayoutState, CustomCopyContent } from '../types/autolayout';
 
 interface CompactSharePayload {
   s: number;
@@ -16,6 +16,8 @@ interface CompactSharePayload {
   rs: boolean;
   art: string;
   tl: AutoLayoutState['textLibrary'];
+  cc?: CustomCopyContent;
+  ipm?: AutoLayoutState['imagePoolMode'];
 }
 
 export function encodeStateToHash(state: AutoLayoutState): string {
@@ -35,6 +37,8 @@ export function encodeStateToHash(state: AutoLayoutState): string {
     rs: state.randomSlice,
     art: state.activeArtworkId,
     tl: state.textLibrary,
+    cc: state.customCopy,
+    ipm: state.imagePoolMode,
   };
   const json = JSON.stringify(payload);
   const b64 = btoa(unescape(encodeURIComponent(json)))
@@ -66,6 +70,8 @@ export function decodeStateFromHash(hash: string): Partial<AutoLayoutState> | nu
     if (typeof p.rs === 'boolean') patch.randomSlice = p.rs;
     if (p.art) patch.activeArtworkId = p.art;
     if (p.tl) patch.textLibrary = p.tl;
+    if (p.cc) patch.customCopy = p.cc;
+    if (p.ipm) patch.imagePoolMode = p.ipm;
     return patch;
   } catch {
     return null;

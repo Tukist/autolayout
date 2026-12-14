@@ -85,30 +85,38 @@ function buildHarmonicBspCells(rect: LayoutRect, depth: number, rng: SeededRNG):
   }
 }
 
+/** Legacy positional textarea → structured copy (kept so old saved cards still render). */
+function legacyCustomCopy(raw: string) {
+  const lines = (raw || '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    eyebrow: 'CUSTOM · 01',
+    headline: lines.slice(0, 2).join('\n') || 'Structure Meets\nChance',
+    support: lines[2] ?? 'AUTOLAYOUT EDITION 1.0',
+    poetry: lines.slice(3).join('\n'),
+  };
+}
+
 function getPoolForState(state: AutoLayoutState) {
-  if (state.textLibrary === 'custom' && state.customCopyLines.trim().length > 0) {
-    const rawLines = state.customCopyLines
+  if (state.textLibrary === 'custom') {
+    const copy = { ...legacyCustomCopy(state.customCopyLines), ...(state.customCopy ?? {}) };
+    const headline = copy.headline.trim() || 'Structure Meets\nChance';
+    const support = copy.support.trim();
+    const eyebrow = copy.eyebrow.trim() || 'CUSTOM · 01';
+    const poetryLines = copy.poetry
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);
-    const primary = rawLines[0] ?? 'Structure Meets';
-    const secondary = rawLines[1] ?? 'Chance';
-    const support = rawLines[2] ?? 'AUTOLAYOUT EDITION 1.0';
-    const extra = rawLines.slice(3);
+    const fallbackLine = support || headline.split('\n')[0];
+
     return {
-      large: [
-        { eyebrow: 'CUSTOM · 01', headline: `${primary}\n${secondary}`, support },
-        { eyebrow: 'STUDIO', headline: primary, support: secondary },
-      ],
-      small: [
-        { eyebrow: 'NOTE', headline: extra[0] ?? secondary, support: extra[1] ?? support },
-        { eyebrow: 'INDEX', headline: extra[2] ?? 'AutoLayout 1.0', support: 'Structure Meets Chance' },
-      ],
-      poetry: [extra.length >= 2 ? extra : [primary, secondary, support]],
+      large: [{ eyebrow, headline, support }],
+      // Secondary text block: use the support line when provided, else the first headline line.
+      small: [{ eyebrow, headline: fallbackLine, support: '' }],
+      poetry: [poetryLines.length > 0 ? poetryLines : [fallbackLine]],
     };
-  }
-  if (state.textLibrary === 'custom') {
-    return state.presetLang === 'zh' ? TEXT_LIBRARIES['minimal-zh'] : TEXT_LIBRARIES['modern-en'];
   }
   return TEXT_LIBRARIES[state.textLibrary];
 }
@@ -871,8 +879,8 @@ export function generateLayout(
 
   // ---------- 9. Poetry / Micro-Copy ----------
   const poetryBlocks: LayoutPoetryBlock[] = [];
-  if (state.layers.small && state.poetryCount > 0) {
-    const poetryPool = copyRng.shuffle(pool.poetry);
+  const poetryPool = copyRng.shuffle(pool.poetry);
+  if (state.layers.small && state.poetryCount > 0 && poetryPool.length > 0) {
     const poetrySlots: Array<{ x: number; y: number; align: 'left' | 'center' | 'right' }> = isWide
       ? [
           { x: innerX + innerW * 0.36, y: innerY + innerH * 0.06, align: 'center' },

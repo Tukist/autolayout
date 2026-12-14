@@ -19,6 +19,7 @@ import {
   AutoLayoutState,
   CaseMode,
   ColorMode,
+  CustomCopyContent,
   CustomFontEntry,
   FontRole,
   FontRoleSettings,
@@ -115,6 +116,18 @@ export const SidebarInspector: React.FC<SidebarInspectorProps> = ({
 
   const activeRoleSettings = state.fontRoles[state.activeFontRole];
   const baseFontOptions = state.fontEditLang === 'zh' ? ZH_FONTS : EN_FONTS;
+
+  const customCopy: CustomCopyContent = {
+    eyebrow: 'CUSTOM · 01',
+    headline: state.customCopyLines,
+    support: '',
+    poetry: '',
+    ...(state.customCopy ?? {}),
+  };
+
+  const patchCustomCopy = (patch: Partial<CustomCopyContent>) => {
+    onPatchState({ customCopy: { ...customCopy, ...patch } });
+  };
 
   const triggerDraw = () => {
     setIsDrawingPulse(true);
@@ -614,7 +627,81 @@ export const SidebarInspector: React.FC<SidebarInspectorProps> = ({
         </div>
       </section>
 
-      {/* 8. Font Style & Local Font Loader */}
+      {/* 8. Copy Content (custom text library) */}
+      <section className="inspector-card">
+        <div className="card-header">
+          <span className="card-title">Copy · 文案内容</span>
+          <span className="card-readout">
+            {state.textLibrary === 'custom' ? '自定义' : '预设库'}
+          </span>
+        </div>
+
+        <div className="select-row">
+          <span className="sl-label">Text library</span>
+          <select
+            value={state.textLibrary}
+            onChange={(e) => onPatchState({ textLibrary: e.target.value as TextLibraryKey })}
+          >
+            <option value="modern-en">现代English</option>
+            <option value="minimal-zh">极简中文</option>
+            <option value="poetic-bi">双语诗学 Bilingual</option>
+            <option value="swiss-grid">瑞士网格 Swiss</option>
+            <option value="custom">自定义文案 Custom</option>
+          </select>
+        </div>
+
+        {state.textLibrary === 'custom' && (
+          <div className="copy-editor">
+            <label className="copy-field">
+              <span>眉标 Eyebrow</span>
+              <input
+                type="text"
+                value={customCopy.eyebrow}
+                placeholder="例：C-05 / 序 · 01"
+                onChange={(e) => patchCustomCopy({ eyebrow: e.target.value })}
+              />
+            </label>
+
+            <label className="copy-field">
+              <span>主标题 Headline</span>
+              <textarea
+                className="custom-copy-textarea"
+                rows={3}
+                value={customCopy.headline}
+                placeholder={'每行一个换行\n例：在结构中\n发现偶然'}
+                onChange={(e) => patchCustomCopy({ headline: e.target.value })}
+              />
+            </label>
+
+            <label className="copy-field">
+              <span>副标题 Support</span>
+              <input
+                type="text"
+                value={customCopy.support}
+                placeholder="例：Structure Meets Chance"
+                onChange={(e) => patchCustomCopy({ support: e.target.value })}
+              />
+            </label>
+
+            <label className="copy-field">
+              <span>诗意小字 Poetry</span>
+              <textarea
+                className="custom-copy-textarea"
+                rows={3}
+                value={customCopy.poetry}
+                placeholder={'每行一句，可留空\n例：每一次开始\n都值得被留白'}
+                onChange={(e) => patchCustomCopy({ poetry: e.target.value })}
+              />
+            </label>
+
+            <div className="copy-hint">
+              主标题按回车换行；诗意小字每行一句。改完立即生效，抽卡时文案保持不变。
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 9. Font Style & Local Font Loader */}
       <section className="inspector-card">
         <div className="card-header">
           <span className="card-title">Font style</span>
@@ -657,30 +744,6 @@ export const SidebarInspector: React.FC<SidebarInspectorProps> = ({
           />
           <span className="sl-val">{state.fontsInvolved}</span>
         </div>
-
-        <div className="select-row">
-          <span className="sl-label">Text library</span>
-          <select
-            value={state.textLibrary}
-            onChange={(e) => onPatchState({ textLibrary: e.target.value as TextLibraryKey })}
-          >
-            <option value="modern-en">现代English</option>
-            <option value="minimal-zh">极简中文</option>
-            <option value="poetic-bi">双语诗学 Bilingual</option>
-            <option value="swiss-grid">瑞士网格 Swiss</option>
-            <option value="custom">自定义文案 Custom</option>
-          </select>
-        </div>
-
-        {state.textLibrary === 'custom' && (
-          <textarea
-            className="custom-copy-textarea"
-            rows={3}
-            placeholder="第1行: 主标题&#10;第2行: 主标题第二行&#10;第3行: 辅助文案&#10;第4+行: 诗意微文案"
-            value={state.customCopyLines}
-            onChange={(e) => onPatchState({ customCopyLines: e.target.value })}
-          />
-        )}
 
         <div className="role-tabs">
           {(

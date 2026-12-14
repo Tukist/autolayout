@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArtworkItem,
   AutoLayoutState,
+  CustomCopyContent,
   CustomFontEntry,
   CustomTextOverride,
   FontRole,
@@ -9,6 +10,7 @@ import {
   PhotoSaliencyMap,
   SavedCard,
   StylePreset,
+  TextLibraryKey,
   ViewMode,
 } from './types/autolayout';
 import {
@@ -19,9 +21,15 @@ import {
 } from './data/presets';
 import { generateLayout } from './engine/layoutEngine';
 import { getBuiltInArtworks } from './utils/artworks';
-import { extractColorsFromImage, TONE_SWATCHES } from './utils/color';
+import { TONE_SWATCHES } from './utils/color';
 import { exportPosterPng, exportPosterSvg } from './utils/exporter';
 import { loadLocalFontFile } from './utils/fontLoader';
+import {
+  createArtworkFromFile,
+  loadCustomArtworks,
+  MAX_CUSTOM_ARTWORKS,
+  persistCustomArtworks,
+} from './utils/imageLibrary';
 import { SeededRNG } from './utils/prng';
 import { analyzePhotoSaliency } from './utils/saliency';
 import { decodeStateFromHash, encodeStateToHash } from './utils/shareLink';
@@ -35,6 +43,22 @@ import { CampaignKitModal } from './components/CampaignKitModal';
 
 const STORAGE_PRESETS_KEY = 'autolayout_custom_presets_v1';
 const STORAGE_SAVED_KEY = 'autolayout_saved_cards_v1';
+const STORAGE_COPY_KEY = 'autolayout_copy_settings_v1';
+
+interface SavedCopySettings {
+  textLibrary?: TextLibraryKey;
+  customCopy?: CustomCopyContent;
+  imagePoolMode?: 'all' | 'custom';
+}
+
+function loadCopySettings(): SavedCopySettings | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_COPY_KEY);
+    return raw ? (JSON.parse(raw) as SavedCopySettings) : null;
+  } catch {
+    return null;
+  }
+}
 
 function loadJsonArray<T>(key: string): T[] {
   try {
@@ -66,15 +90,17 @@ function mutateStateRespectingLocks(
   }
 
   let nextArtworkId = base.activeArtworkId;
+  let nextCustomImageUrl = base.customImageUrl;
   let nextExtracted = base.extractedColors;
   let nextImageOn = base.layers.image;
   if (!locks.image) {
-    const keepCustom = Boolean(base.customImageUrl);
-    if (!keepCustom) {
-      const art = rng.pick(artworks);
-      nextArtworkId = art.id;
-      nextExtracted = art.palette;
-    }
+    const customPool = artworks.filter((a) => a.source === 'custom');
+    const pool =
+      base.imagePoolMode === 'custom' && customPool.length > 0 ? customPool : artworks;
+    const art = rng.pick(pool);
+    nextArtworkId = art.id;
+    nextCustomImageUrl = null;
+    nextExtracted = art.palette;
     nextImageOn = base.randomSlice ? true : rng.chance(0.58);
   }
 
@@ -106,6 +132,7 @@ function mutateStateRespectingLocks(
     gridMode: nextGridMode,
     fontRoles: nextFontRoles,
     activeArtworkId: nextArtworkId,
+    customImageUrl: nextCustomImageUrl,
     extractedColors: nextExtracted,
     layers: {
       ...base.layers,
@@ -184,6 +211,12 @@ function createInitialState(initialArtworks: ArtworkItem[]): AutoLayoutState {
     textLibrary: 'modern-en',
     customCopyLines:
       '在结构中\n发现偶然\nStructure Meets Chance\n每一次开始，都值得被留白\nAutoLayout 1.0',
+    customCopy: {
+      eyebrow: 'CUSTOM · 01',
+      headline: '在结构中\n发现偶然\nStructure Meets Chance',
+      support: '每一次开始，都值得被留白',
+      poetry: 'AutoLayout 1.0\nStructure meets chance',
+    },
     activeFontRole: 'display',
     fontEditLang: 'en',
     fontRoles: {
@@ -233,9 +266,18 @@ function createInitialState(initialArtworks: ArtworkItem[]): AutoLayoutState {
     activeArtworkId: firstArt?.id ?? 'mist',
     customImageUrl: null,
     extractedColors: firstArt?.palette ?? ['#BDBED9', '#4A5173', '#1B2036', '#EAE9E4', '#7C85AE'],
+    imagePoolMode: 'all',
 
     textOverrides: {},
   };
+
+  // Restore the user's own copy settings (share-link hash wins when present)
+  const savedCopy = loadCopySettings();
+  if (savedCopy) {
+    if (savedCopy.textLibrary) base.textLibrary = savedCopy.textLibrary;
+    if (savedCopy.customCopy) base.customCopy = savedCopy.customCopy;
+    if (savedCopy.imagePoolMode) base.imagePoolMode = savedCopy.imagePoolMode;
+  }
 
   // Restore shareable Seed URL hash if present
   const hashPatch = decodeStateFromHash(window.location.hash);
@@ -280,6 +322,14 @@ export const App: React.FC = () => {
     loadJsonArray<SavedCard>(STORAGE_SAVED_KEY)
   );
   const [customFonts, setCustomFonts] = useState<CustomFontEntry[]>([]);
+  const [customArtworks, setCustomArtworks] = useState<ArtworkItem[]>(() =>
+    loadCustomArtworks()
+  );
+
+  const allArtworks = useMemo(
+    () => [...artworks, ...customArtworks],
+    [artworks, customArtworks]
+  );
 
   const [history, setHistory] = useState<AutoLayoutState[]>(() => [createInitialState(artworks)]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -329,8 +379,8 @@ export const App: React.FC = () => {
 
   const activeImageUrl = useMemo(() => {
     if (state.customImageUrl) return state.customImageUrl;
-    return artworks.find((a) => a.id === state.activeArtworkId)?.dataUrl ?? null;
-  }, [artworks, state.activeArtworkId, state.customImageUrl]);
+    return allArtworks.find((a) => a.id === state.activeArtworkId)?.dataUrl ?? null;
+  }, [allArtworks, state.activeArtworkId, state.customImageUrl]);
 
   // Analyze active image saliency whenever image changes
   useEffect(() => {
@@ -349,6 +399,22 @@ export const App: React.FC = () => {
 
   const layout = useMemo(() => generateLayout(state, saliencyMap), [saliencyMap, state]);
 
+  // Persist copy settings so a refresh keeps the user's own text and image source.
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_COPY_KEY,
+        JSON.stringify({
+          textLibrary: state.textLibrary,
+          customCopy: state.customCopy,
+          imagePoolMode: state.imagePoolMode,
+        })
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [state.textLibrary, state.customCopy, state.imagePoolMode]);
+
   // Multi-card Contact Sheet variants obeying active Gene Locks
   const contactVariants = useMemo(() => {
     if (state.viewMode === 'single') return [];
@@ -358,13 +424,13 @@ export const App: React.FC = () => {
       list.push(
         mutateStateRespectingLocks(
           state,
-          artworks,
+          allArtworks,
           (state.seed ^ (contactSeedBatch * 7919)) + i * 31337
         )
       );
     }
     return list;
-  }, [artworks, contactSeedBatch, state]);
+  }, [allArtworks, contactSeedBatch, state]);
 
   useEffect(() => {
     if (layout.overflowNotice) {
@@ -374,11 +440,11 @@ export const App: React.FC = () => {
 
   const handleDraw = useCallback(() => {
     const salt = Math.floor(Math.random() * 9999999) + 17;
-    const nextState = mutateStateRespectingLocks(state, artworks, salt);
+    const nextState = mutateStateRespectingLocks(state, allArtworks, salt);
     setSelectedBlockId(null);
     setContactSeedBatch((b) => b + 1);
     pushSnapshot(nextState);
-  }, [artworks, pushSnapshot, state]);
+  }, [allArtworks, pushSnapshot, state]);
 
   const handleShakeFonts = useCallback(() => {
     const shakeSeed = state.fontShakeSeed + 1 + Math.floor(Math.random() * 999);
@@ -647,23 +713,76 @@ export const App: React.FC = () => {
     [patchState, state.textOverrides]
   );
 
-  const handleUploadImageFile = useCallback(
-    (file: File) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = typeof reader.result === 'string' ? reader.result : null;
-        if (!dataUrl) return;
-        const colors = await extractColorsFromImage(dataUrl);
-        patchState({
-          customImageUrl: dataUrl,
-          extractedColors: colors,
-          layers: { ...state.layers, image: true },
-        });
-        showToast('Image loaded · 5 colors extracted & Photo Guard active');
-      };
-      reader.readAsDataURL(file);
+  const handleUploadImageFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      const room = MAX_CUSTOM_ARTWORKS - customArtworks.length;
+      if (room <= 0) {
+        showToast(`My Images is full (${MAX_CUSTOM_ARTWORKS}) · delete a few first`);
+        return;
+      }
+      const batch = files.slice(0, room);
+      showToast(`Importing ${batch.length} image${batch.length > 1 ? 's' : ''}...`);
+
+      const entries: ArtworkItem[] = [];
+      for (const file of batch) {
+        try {
+          entries.push(await createArtworkFromFile(file));
+        } catch {
+          // skip unreadable files
+        }
+      }
+      if (entries.length === 0) {
+        showToast('Could not read those image files');
+        return;
+      }
+
+      const nextPool = [...entries, ...customArtworks];
+      setCustomArtworks(nextPool);
+      const persisted = persistCustomArtworks(nextPool);
+      patchState({
+        activeArtworkId: entries[0].id,
+        customImageUrl: null,
+        extractedColors: entries[0].palette,
+        layers: { ...state.layers, image: true },
+      });
+      showToast(
+        persisted
+          ? `Added ${entries.length} image${entries.length > 1 ? 's' : ''} · colors extracted`
+          : 'Added to pool, but local storage is full — they will vanish after reload'
+      );
     },
-    [patchState, showToast, state.layers]
+    [customArtworks, patchState, showToast, state.layers]
+  );
+
+  const handleDeleteCustomArtwork = useCallback(
+    (id: string) => {
+      const nextPool = customArtworks.filter((a) => a.id !== id);
+      setCustomArtworks(nextPool);
+      persistCustomArtworks(nextPool);
+      const patch: Partial<AutoLayoutState> = {};
+      if (state.activeArtworkId === id) {
+        const fallback = artworks[0];
+        patch.activeArtworkId = fallback?.id ?? 'mist';
+        patch.customImageUrl = null;
+        patch.extractedColors = fallback?.palette ?? state.extractedColors;
+      }
+      // No custom images left → fall back to the full library instead of drawing from nothing.
+      if (nextPool.length === 0 && state.imagePoolMode === 'custom') {
+        patch.imagePoolMode = 'all';
+      }
+      if (Object.keys(patch).length > 0) patchState(patch);
+      showToast('Removed image from My Images');
+    },
+    [
+      artworks,
+      customArtworks,
+      patchState,
+      showToast,
+      state.activeArtworkId,
+      state.extractedColors,
+      state.imagePoolMode,
+    ]
   );
 
   const handleSelectArtwork = useCallback(
@@ -791,13 +910,15 @@ export const App: React.FC = () => {
               selectedBlockId={selectedBlockId}
               onSelectBlock={setSelectedBlockId}
               onUpdateTextOverride={handleUpdateTextOverride}
-              onDropImageFile={handleUploadImageFile}
+              onDropImageFile={(file) => {
+                void handleUploadImageFiles([file]);
+              }}
             />
           ) : (
             <ContactSheetGrid
               variants={contactVariants}
               columns={state.viewMode === 'grid-9' ? 3 : 2}
-              artworks={artworks}
+              artworks={allArtworks}
               saliencyMap={saliencyMap}
               onPromoteVariant={(variant) => {
                 pushSnapshot({ ...variant, viewMode: 'single' });
@@ -872,12 +993,15 @@ export const App: React.FC = () => {
       <ImagePickerModal
         open={imageModalOpen}
         artworks={artworks}
+        customArtworks={customArtworks}
         activeArtworkId={state.activeArtworkId}
-        customImageUrl={state.customImageUrl}
         imageLayerOn={state.layers.image}
+        imagePoolMode={state.imagePoolMode ?? 'all'}
         onClose={() => setImageModalOpen(false)}
         onSelectArtwork={handleSelectArtwork}
-        onUploadFile={handleUploadImageFile}
+        onUploadFiles={handleUploadImageFiles}
+        onDeleteArtwork={handleDeleteCustomArtwork}
+        onChangePoolMode={(mode) => patchState({ imagePoolMode: mode })}
         onToggleImageLayer={(enabled) =>
           patchState({ layers: { ...state.layers, image: enabled } })
         }
